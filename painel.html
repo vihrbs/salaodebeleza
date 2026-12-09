@@ -556,7 +556,7 @@ select.fc option{background:var(--bg2)}
           <button class="sb-logout" onclick="abrirAlterarSenha()" title="Alterar senha" style="margin-right:2px">🔑</button>
           <button class="sb-logout" onclick="doLogout()" title="Sair">⏻</button>
         </div>
-        <div style="text-align:center;font-size:.6rem;color:var(--t3);margin-top:8px;opacity:.6">v4.65.0-frontend</div>
+        <div style="text-align:center;font-size:.6rem;color:var(--t3);margin-top:8px;opacity:.6">v4.66.0-frontend</div>
       </div>
     </div>
 
@@ -7236,9 +7236,13 @@ function loadUsuarios() {
         var botaoEntrarComo = (u.email !== USER_EMAIL) ?
           '<button class="btnic btn btnsm" data-uid="'+u.id+'" data-unome="'+escAttr(u.nome)+'" onclick="entrarComoUsuario(this.dataset.uid,this.dataset.unome)" title="Entrar como esse usuário">🔑</button>' : '';
         var botaoVerAcessos = '<button class="btnic btn btnsm" data-uid="'+u.id+'" data-unome="'+escAttr(u.nome)+'" onclick="abrirHistoricoAcessos(this.dataset.uid,this.dataset.unome)" title="Ver horários de acesso por dia">📋</button>';
-        var acoes = isAdmin ? '<div style="display:flex;gap:4px">' + botaoEntrarComo + botaoVerAcessos + '</div>' :
+        var ehEuMesmo = (u.email === USER_EMAIL);
+        var botaoPerfil = ehEuMesmo ? '' : (isAdmin
+          ? '<button class="btnic btn btnsm" data-uid="'+u.id+'" data-unome="'+escAttr(u.nome)+'" onclick="alterarPerfilUsuario(this.dataset.uid,this.dataset.unome,\'custom\')" title="Tirar de administrador (volta pra Personalizado)">⬇️</button>'
+          : '<button class="btnic btn btnsm" data-uid="'+u.id+'" data-unome="'+escAttr(u.nome)+'" onclick="alterarPerfilUsuario(this.dataset.uid,this.dataset.unome,\'admin\')" title="Tornar administrador (acesso total)">⭐</button>');
+        var acoes = isAdmin ? '<div style="display:flex;gap:4px">' + botaoEntrarComo + botaoVerAcessos + botaoPerfil + '</div>' :
           '<div style="display:flex;gap:4px">' +
-          botaoEntrarComo + botaoVerAcessos +
+          botaoEntrarComo + botaoVerAcessos + botaoPerfil +
           '<button class="btnic btn btnsm" data-uid="'+u.id+'" data-unome="'+escAttr(u.nome)+'" onclick="abrirEditPerms(this.dataset.uid,this.dataset.unome)" title="Editar permissões">✏️</button>' +
           '<button class="btnic btn btnsm" style="color:var(--er)" data-uid="'+u.id+'" data-unome="'+escAttr(u.nome)+'" onclick="deletarUsuario(this.dataset.uid,this.dataset.unome)" title="Excluir">🗑</button>' +
           '</div>';
@@ -7254,7 +7258,18 @@ function loadUsuarios() {
   });
 }
 
-// Permissões recomendadas pro modelo pronto de "Recepcionista": foco no
+// Promove/rebaixa um usuário entre Admin (acesso total) e Personalizado.
+function alterarPerfilUsuario(id, nome, novoPerfil) {
+  var msg = novoPerfil === 'admin'
+    ? 'Tornar "' + nome + '" ADMINISTRADOR?\n\nEle terá acesso total: financeiro, comissões, configurações e poderá criar/remover usuários. Ele será desconectado e precisa entrar de novo.'
+    : 'Tirar "' + nome + '" de administrador?\n\nEle volta a ser Personalizado, só com as permissões básicas (você pode ajustar depois no ✏️). Ele será desconectado e precisa entrar de novo.';
+  if (!confirm(msg)) return;
+  apiFetch('/api/usuarios/' + id + '/perfil', { method: 'PUT', body: { perfil: novoPerfil } })
+    .then(function(){ toast(novoPerfil === 'admin' ? nome + ' agora é administrador ✅' : nome + ' voltou a Personalizado ✅', 'ok'); loadUsuarios(); })
+    .catch(function(e){ toast('Erro: ' + (e.message || 'tente novamente'), 'er'); });
+}
+
+// Permissões recomendadas pro modelo pronto de "Recepcionista: foco no
 // atendimento do dia a dia, sem acesso a dinheiro/estoque/gestão.
 var PRESET_RECEPCIONISTA = ['dashboard', 'agenda', 'clientes', 'pacotes'];
 
