@@ -505,7 +505,7 @@ app.get('/painel-direto', (req, res) => {
   }
 });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.89.0-cpf-endereco' }));
+app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.90.0-preco-por-dia-link' }));
 
 // ── VERIFICAÇÃO DE E-MAIL ─────────────────────────────
 function emailValido(email) {
@@ -5271,7 +5271,7 @@ app.post('/api/publico/avaliacao/:agendamentoId', limitarTaxa(15, 60), async (re
 app.get('/api/publico/servicos/:salaoId', async (req, res) => {
   try {
     const { data, error } = await supabase.from('servicos')
-      .select('id, nome, categoria, duracao_min, preco')
+      .select('id, nome, categoria, duracao_min, preco, precos_por_dia')
       .eq('salao_id', req.params.salaoId).eq('ativo', true).order('nome');
     if (error) throw error;
     res.json(data || []);
