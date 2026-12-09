@@ -556,7 +556,7 @@ select.fc option{background:var(--bg2)}
           <button class="sb-logout" onclick="abrirAlterarSenha()" title="Alterar senha" style="margin-right:2px">🔑</button>
           <button class="sb-logout" onclick="doLogout()" title="Sair">⏻</button>
         </div>
-        <div style="text-align:center;font-size:.6rem;color:var(--t3);margin-top:8px;opacity:.6">v4.66.0-frontend</div>
+        <div style="text-align:center;font-size:.6rem;color:var(--t3);margin-top:8px;opacity:.6">v4.67.0-frontend</div>
       </div>
     </div>
 
@@ -643,7 +643,11 @@ select.fc option{background:var(--bg2)}
       <div style="display:flex;align-items:center;gap:9px;margin-bottom:14px;flex-wrap:wrap">
         <input type="date" class="fc" id="ag-dt" style="width:auto" onchange="loadAgenda()"/>
         <select class="fc" id="ag-prf" style="width:auto" onchange="loadAgenda()"><option value="">Todos profissionais</option></select>
-        <button class="btn btns btnsm" onclick="document.getElementById('ag-dt').value='';loadAgenda()">Próximos 3 dias</button>
+        <select class="fc" id="ag-janela" style="width:auto" onchange="document.getElementById('ag-dt').value='';loadAgenda()" title="Ver vários dias de uma vez">
+          <option value="3">Próximos 3 dias</option><option value="7">Próximos 7 dias</option><option value="15">Próximos 15 dias</option>
+          <option value="mes">Este mês (todos os dias)</option><option value="proxmes">Próximo mês</option>
+        </select>
+        <button class="btn btns btnsm" onclick="document.getElementById('ag-dt').value='';loadAgenda()" title="Voltar pra visão de vários dias">📅 Ver período</button>
         <button class="btn btns btnsm" id="ag-modo-btn" onclick="alternarModoAgenda()">📋 Ver como lista</button>
         <label style="display:flex;align-items:center;gap:5px;font-size:.74rem;color:var(--t2);cursor:pointer"><input type="checkbox" id="ag-mostrar-cancelados" onchange="alternarMostrarCancelados()"/> Mostrar cancelados</label>
         <button class="btn btnp" style="margin-left:auto" onclick="abrirNovoAgendamento()">+ Novo Agendamento</button>
@@ -2939,11 +2943,27 @@ function loadAgenda() {
       exibirAgenda(r || (DEMO ? D.ags.filter(function(a){ return a.data_hora.startsWith(data); }) : []), false);
     }).catch(function(){ exibirAgenda(DEMO ? D.ags.filter(function(a){ return a.data_hora.startsWith(data); }) : [], false); });
   } else {
-    // Visão padrão: próximos 3 dias agrupados (só faz sentido como lista)
-    var hojeStr = today();
-    var d3 = new Date(); d3.setDate(d3.getDate()+2);
-    var fimStr = d3.getFullYear()+'-'+String(d3.getMonth()+1).padStart(2,'0')+'-'+String(d3.getDate()).padStart(2,'0');
-    document.getElementById('ag-ttl').textContent = 'Agenda — Próximos 3 dias';
+    // Visão de período (vários dias agrupados, em lista). Padrão: próximos 3 dias.
+    var jan = (document.getElementById('ag-janela') || {}).value || '3';
+    var fmt = function(d){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+    var agora = new Date();
+    var hojeStr = today(), fimStr, tituloPeriodo;
+    if (jan === 'mes') {
+      hojeStr = fmt(new Date(agora.getFullYear(), agora.getMonth(), 1));
+      fimStr  = fmt(new Date(agora.getFullYear(), agora.getMonth()+1, 0));
+      tituloPeriodo = 'Agenda — ' + agora.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+    } else if (jan === 'proxmes') {
+      hojeStr = fmt(new Date(agora.getFullYear(), agora.getMonth()+1, 1));
+      fimStr  = fmt(new Date(agora.getFullYear(), agora.getMonth()+2, 0));
+      var pm = new Date(agora.getFullYear(), agora.getMonth()+1, 1);
+      tituloPeriodo = 'Agenda — ' + pm.toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+    } else {
+      var n = parseInt(jan, 10) || 3;
+      var dN = new Date(); dN.setDate(dN.getDate() + n - 1);
+      fimStr = fmt(dN);
+      tituloPeriodo = 'Agenda — Próximos ' + n + ' dias';
+    }
+    document.getElementById('ag-ttl').textContent = tituloPeriodo;
     document.getElementById('ag-modo-btn').style.display = 'none';
     params.set('data_inicio', hojeStr);
     params.set('data_fim', fimStr);
@@ -3065,7 +3085,7 @@ function renderAgendaGrid(list) {
 function renderAgenda(list, agrupado) {
   var tb = document.getElementById('ag-tb');
   if (!list || !list.length) {
-    tb.innerHTML='<tr><td colspan="7" class="empty">📅 Nenhum agendamento ' + (agrupado ? 'nos próximos 3 dias' : 'neste dia') + '</td></tr>';
+    tb.innerHTML='<tr><td colspan="7" class="empty">📅 Nenhum agendamento ' + (agrupado ? 'nesse período' : 'neste dia') + '</td></tr>';
     return;
   }
 
