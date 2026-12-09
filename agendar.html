@@ -492,7 +492,7 @@ footer a{color:var(--accent); text-decoration:none; font-weight:600}
     </div>
   </div>
 
-  <footer>Agendamento via <a href="https://belezaprooficial.com.br" target="_blank">Beleza Pro</a><div style="font-size:.6rem;opacity:.55;margin-top:4px">v4.12.0-agendar</div></footer>
+  <footer>Agendamento via <a href="https://belezaprooficial.com.br" target="_blank">Beleza Pro</a><div style="font-size:.6rem;opacity:.55;margin-top:4px">v4.14.0-agendar</div></footer>
 </div>
 
 <a id="wa-fab" class="wa-fab" style="display:none" target="_blank" title="Falar no WhatsApp">
@@ -502,6 +502,28 @@ footer a{color:var(--accent); text-decoration:none; font-weight:600}
 <script>
 var API = 'https://salaodebeleza-production-8eaa.up.railway.app';
 var SALAO_ID = new URLSearchParams(window.location.search).get('salao') || '';
+var CANCELAR_ID = new URLSearchParams(window.location.search).get('cancelar') || '';
+// Preço do serviço no dia escolhido (mesma regra do servidor: preço especial
+// do dia da semana, se houver; senão o preço padrão).
+function precoNoDia(s, dataISO) {
+  var p = s.precos_por_dia || {};
+  if (dataISO) {
+    var d = String(dataISO).split('-').map(Number);
+    var dow = String(new Date(Date.UTC(d[0], d[1]-1, d[2])).getUTCDay());
+    if (p[dow] !== undefined && p[dow] !== null) return Number(p[dow]);
+  }
+  return Number(s.preco);
+}
+// Texto de preço quando o dia ainda não foi escolhido: se o valor muda
+// conforme o dia, mostra "a partir de" o menor valor e avisa.
+function precoTextoSemData(s) {
+  var p = s.precos_por_dia || {};
+  var valores = [Number(s.preco)];
+  Object.keys(p).forEach(function(k){ if (p[k] !== null && p[k] !== undefined) valores.push(Number(p[k])); });
+  var min = Math.min.apply(null, valores), max = Math.max.apply(null, valores);
+  var fmt = function(n){ return 'R$ ' + n.toFixed(2).replace('.',','); };
+  return min === max ? fmt(Number(s.preco)) : 'a partir de ' + fmt(min);
+}
 var STATE = { servico:null, profissional:null, data:null, hora:null, servicos:[], profissionais:[] };
 
 // Ícone por categoria de serviço — só visual, não muda a lógica de nada
@@ -666,6 +688,13 @@ function setStep(n) {
 }
 
 function init() {
+  // Link direto de cancelamento (?cancelar=<id>), aberto em qualquer
+  // momento depois — não precisa do salão, do serviço nem de nada do
+  // fluxo normal de agendar, só do ID e do telefone pra confirmar.
+  if (CANCELAR_ID) {
+    renderTelaCancelamentoDireto();
+    return;
+  }
   if (!SALAO_ID) {
     showError('Link inválido. Peça um novo link ao salão.');
     return;
@@ -762,7 +791,7 @@ function renderServicosPreview(list) {
   wrap.innerHTML = '<div class="vitrine-secao-titulo">✂️ Serviços</div>' +
     '<div class="svc-preview-scroll">' +
     list.map(function(s){
-      return '<div class="svc-preview-card"><div class="svc-preview-nome">' + esc(s.nome) + '</div><div class="svc-preview-preco">R$ ' + Number(s.preco).toFixed(2).replace('.',',') + '</div></div>';
+      return '<div class="svc-preview-card"><div class="svc-preview-nome">' + esc(s.nome) + '</div><div class="svc-preview-preco">' + precoTextoSemData(s) + '</div></div>';
     }).join('') +
     '</div>';
 }
@@ -817,7 +846,7 @@ function renderServicos(list) {
         '<div class="svc-icon">' + iconeServico(s.categoria) + '</div>' +
         '<div class="svc-info"><div class="svc-name">' + esc(s.nome) + '</div>' +
         '<div class="svc-meta">' + esc(s.categoria||'') + (s.duracao_min ? ' · ' + s.duracao_min + ' min' : '') + '</div></div>' +
-        '<div class="svc-price">R$ ' + Number(s.preco).toFixed(2).replace('.',',') + '</div></div>';
+        '<div class="svc-price">' + precoTextoSemData(s) + '</div></div>';
     });
   }
   html += '</div>';
@@ -999,7 +1028,7 @@ function goToForm() {
   html += '<div class="sum-row"><span class="sum-label">Serviço</span><span class="sum-val">' + esc(STATE.servico.nome) + '</span></div>';
   html += '<div class="sum-row"><span class="sum-label">Profissional</span><span class="sum-val">' + esc(STATE.profissional.nome) + '</span></div>';
   html += '<div class="sum-row"><span class="sum-label">Data e hora</span><span class="sum-val">' + formatData(STATE.data) + ' às ' + STATE.hora + '</span></div>';
-  html += '<div class="sum-row"><span class="sum-label">Total</span><span class="sum-total">R$ ' + Number(STATE.servico.preco).toFixed(2).replace('.',',') + '</span></div>';
+  html += '<div class="sum-row"><span class="sum-label">Total</span><span class="sum-total">R$ ' + precoNoDia(STATE.servico, STATE.data).toFixed(2).replace('.',',') + '</span></div>';
   html += '</div>';
 
   html += '<div class="err-box" id="form-err"></div>';
@@ -1097,7 +1126,7 @@ function showSuccess(res) {
   html += '<div class="recibo-row"><span class="recibo-label">Data</span><span class="recibo-val">' + formatData(STATE.data) + '</span></div>';
   html += '<div class="recibo-row"><span class="recibo-label">Horário</span><span class="recibo-val">' + STATE.hora + '</span></div>';
   html += '<div class="recibo-perfuracao"></div>';
-  html += '<div class="recibo-total"><span class="recibo-label">Total</span><span class="recibo-val">R$ ' + Number(STATE.servico.preco).toFixed(2).replace('.',',') + '</span></div>';
+  html += '<div class="recibo-total"><span class="recibo-label">Total</span><span class="recibo-val">R$ ' + precoNoDia(STATE.servico, STATE.data).toFixed(2).replace('.',',') + '</span></div>';
   html += '</div>';
 
   html += '<a class="btn btn-outline" download="agendamento.ics" id="link-calendario" style="display:block;text-decoration:none;box-sizing:border-box">📅 Adicionar ao calendário</a>';
@@ -1112,6 +1141,17 @@ function showSuccess(res) {
     var linkCal = document.getElementById('link-calendario');
     if (linkCal) linkCal.href = gerarLinkCalendario();
   }, 200);
+}
+
+function renderTelaCancelamentoDireto() {
+  STATE.agendamentoId = CANCELAR_ID;
+  document.getElementById('card-content').innerHTML =
+    '<div class="card-bd">' +
+    '<div class="success-title" style="text-align:center;margin-bottom:6px">Cancelar agendamento</div>' +
+    '<div class="success-sub" style="text-align:center;margin-bottom:16px">Confirme o telefone usado quando marcou, pra garantir que é você.</div>' +
+    '<div id="cancel-area"></div>' +
+    '</div>';
+  abrirCancelamento();
 }
 
 function abrirCancelamento() {
