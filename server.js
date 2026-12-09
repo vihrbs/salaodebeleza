@@ -505,7 +505,7 @@ app.get('/painel-direto', (req, res) => {
   }
 });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.90.0-preco-por-dia-link' }));
+app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.91.0-perfil-admin' }));
 
 // ── VERIFICAÇÃO DE E-MAIL ─────────────────────────────
 function emailValido(email) {
@@ -4505,6 +4505,44 @@ app.put('/api/usuarios/:id/permissoes', auth, async (req, res) => {
       .eq('id', req.params.id).eq('salao_id', req.salao_id);
 
     res.json({ message: 'Permissoes atualizadas', permissoes: permissoesFinais, profissional_id: profissional_id_final });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Promove um usuário a administrador (acesso total) ou volta pra
+// "personalizado". Só admin faz isso, e não dá pra mudar o próprio perfil
+// (garante que sempre sobra pelo menos um administrador na conta).
+app.put('/api/usuarios/:id/perfil', auth, async (req, res) => {
+  if (req.user.perfil !== 'admin') return res.status(403).json({ error: 'Acesso negado' });
+  const novoPerfil = req.body.perfil;
+  if (!['admin', 'custom'].includes(novoPerfil)) return res.status(422).json({ error: 'Perfil inválido' });
+  if (req.params.id === req.user.id) return res.status(422).json({ error: 'Você não pode alterar o seu próprio perfil' });
+  try {
+    const { data: alvo } = await supabase.from('usuarios')
+      .select('id, perfil, super_admin').eq('id', req.params.id).eq('salao_id', req.salao_id).eq('ativo', true).single();
+    if (!alvo) return res.status(404).json({ error: 'Usuário não encontrado' });
+    if (alvo.super_admin) return res.status(403).json({ error: 'Esse usuário não pode ser alterado' });
+    if (alvo.perfil === novoPerfil) return res.json({ message: 'Perfil já era esse', perfil: novoPerfil });
+
+    // Ao voltar pra personalizado, garante que existe uma lista de
+    // permissões (senão ele ficaria sem acesso a nada).
+    if (novoPerfil === 'custom') {
+      const { data: perm } = await supabase.from('usuario_permissoes')
+        .select('permissoes').eq('usuario_id', alvo.id).maybeSingle();
+      if (!perm || !Array.isArray(perm.permissoes) || !perm.permissoes.length) {
+        await supabase.from('usuario_permissoes').upsert({
+          usuario_id: alvo.id, salao_id: req.salao_id,
+          permissoes: ['dashboard', 'agenda', 'clientes', 'estoque', 'comissoes']
+        }, { onConflict: 'usuario_id' });
+      }
+    }
+
+    // tokens_validos_apos encerra a sessão atual dele: ao entrar de novo o
+    // menu e as permissões já vêm do perfil novo.
+    const { error } = await supabase.from('usuarios')
+      .update({ perfil: novoPerfil, tokens_validos_apos: new Date().toISOString() })
+      .eq('id', alvo.id).eq('salao_id', req.salao_id);
+    if (error) throw error;
+    res.json({ message: 'Perfil atualizado', perfil: novoPerfil });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
