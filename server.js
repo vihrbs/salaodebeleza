@@ -505,7 +505,7 @@ app.get('/painel-direto', (req, res) => {
   }
 });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.91.0-perfil-admin' }));
+app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.92.0-comissoes' }));
 
 // ── VERIFICAÇÃO DE E-MAIL ─────────────────────────────
 function emailValido(email) {
@@ -2755,10 +2755,11 @@ app.patch('/api/agendamentos/:id/status', auth, async (req, res) => {
           return res.status(422).json({ error: 'Esse pacote não tem mais sessões disponíveis pra esse serviço' });
         }
 
-        // Desconta o valor desse serviço do total, e zera ele + a comissão
+        // Desconta o valor desse serviço do total e zera o preço — a comissão
+        // do profissional é mantida (ele realizou o atendimento)
         data.valor_total = Number((Number(data.valor_total || 0) - Number(linhaServico.preco || 0)).toFixed(2));
         await supabase.from('agendamento_servicos')
-          .update({ preco: 0, comissao_valor: 0, pago_via_pacote: true, pacote_cliente_id: pc.id })
+          .update({ preco: 0, pago_via_pacote: true, pacote_cliente_id: pc.id })
           .eq('id', linhaServico.id);
 
         // Debita a sessão do pacote — só depois de confirmar que deu tudo certo acima.
@@ -4117,7 +4118,9 @@ async function periodosJaPagos(salaoId, profissionalId) {
 // cliente pagar, ainda conseguir achar e pagar exatamente essa parte —
 // sem nunca contar a mesma comissão duas vezes nem perder ela de vista.
 function servicoJaPago(dataHoraISO, agendamentoId, periodosPagos) {
-  const dataSimples = dataHoraISO.split('T')[0];
+  // Converte pra data de Brasília (UTC-3) — os períodos fechados são datas
+  // BRT, e atendimentos depois das 21h já caem no dia seguinte em UTC.
+  const dataSimples = new Date(Date.parse(dataHoraISO) - 3 * 3600 * 1000).toISOString().slice(0, 10);
   return periodosPagos.some(p => {
     if (dataSimples < p.periodo_inicio || dataSimples > p.periodo_fim) return false;
     const excluidos = p.atendimentos_fiado_excluidos || [];
