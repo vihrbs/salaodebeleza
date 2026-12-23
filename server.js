@@ -524,7 +524,7 @@ app.get('/painel-direto', (req, res) => {
   }
 });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.93.0-bloqueios' }));
+app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.93.1-bloqueios' }));
 
 // ── VERIFICAÇÃO DE E-MAIL ─────────────────────────────
 function emailValido(email) {
@@ -2589,7 +2589,7 @@ app.post('/api/agendamentos', auth, async (req, res) => {
       });
       if (resultado.status === 'conflito') {
         const msg = resultado.motivo === 'bloqueio'
-          ? 'Esse horário está bloqueado na agenda (folga/horário encerrado). Remova o bloqueio em Configurações, se quiser atender.'
+          ? 'Esse horário está bloqueado na agenda (folga/horário encerrado). Pra atender mesmo assim, remova o bloqueio em Agenda → Bloquear agenda.'
           : resultado.motivo === 'almoco'
           ? 'Esse horário está dentro do intervalo de almoço do profissional. Escolha outro horário.'
           : 'Este profissional já tem um agendamento nesse horário. Escolha outro horário ou profissional.';
@@ -5282,6 +5282,12 @@ app.get('/api/publico/salao/:slug', async (req, res) => {
       const [ha, ma] = diaHoje.abre.split(':').map(Number);
       const [hf, mf] = diaHoje.fecha.split(':').map(Number);
       abertoAgora = minutosAgora >= (ha * 60 + ma) && minutosAgora < (hf * 60 + mf);
+      // Bloqueio de agenda valendo pra TODOS os profissionais = salão fechado
+      // (passar null como profissional traz só os bloqueios gerais)
+      if (abertoAgora) {
+        const bloqueiosHoje = await janelasBloqueioDoDia(data.id, null, agora.toISOString().slice(0, 10));
+        if (bloqueiosHoje.some(j => minutosAgora >= j[0] && minutosAgora < j[1])) abertoAgora = false;
+      }
     }
 
     res.json({ ...data, horarios_semana: semana, aberto_agora: abertoAgora });
