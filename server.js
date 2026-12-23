@@ -132,6 +132,25 @@ function subtrairDia(dataISO) {
 // intervalo [inicioMin, fimMin] pra ser tratado como "ocupado" — igual
 // bloquear um horário nesse intervalo. Se não tiver configurado, devolve
 // null (não bloqueia nada, comportamento de antes preservado).
+// Bloqueios de agenda (folga, feriado, "só atendo até as 15h"): janelas em
+// minutos relativos ao dia. Dia inteiro = [0, 1440]. Se a tabela ainda não
+// existir no banco, devolve vazio — nada quebra.
+function _horaParaMin(h) {
+  const [hh, mm] = String(h || '0:0').split(':').map(Number);
+  return (hh || 0) * 60 + (mm || 0);
+}
+async function janelasBloqueioDoDia(salaoId, profissionalId, dataISO) {
+  try {
+    const { data, error } = await supabase.from('bloqueios_agenda')
+      .select('profissional_id, hora_inicio, hora_fim')
+      .eq('salao_id', salaoId).lte('data_inicio', dataISO).gte('data_fim', dataISO);
+    if (error || !data) return [];
+    return data
+      .filter(b => !b.profissional_id || b.profissional_id === profissionalId)
+      .map(b => (b.hora_inicio && b.hora_fim) ? [_horaParaMin(b.hora_inicio), _horaParaMin(b.hora_fim)] : [0, 1440]);
+  } catch (e) { return []; }
+}
+
 function janelaAlmocoMinutos(profissional) {
   if (!profissional || !profissional.horario_almoco_inicio || !profissional.horario_almoco_fim) return null;
   const [hIni, mIni] = profissional.horario_almoco_inicio.split(':').map(Number);
@@ -505,7 +524,7 @@ app.get('/painel-direto', (req, res) => {
   }
 });
 
-app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.92.0-comissoes' }));
+app.get('/health', (req, res) => res.json({ status: 'ok', version: '4.93.0-bloqueios' }));
 
 // ── VERIFICAÇÃO DE E-MAIL ─────────────────────────────
 function emailValido(email) {
@@ -1238,6 +1257,45 @@ app.post('/api/profissionais/lote', auth, requirePermissao('profissionais'), asy
   } catch(e) {
     res.status(500).json({ error: 'Erro ao importar em lote (parou em ' + totalInseridos + ' de ' + paraInserir.length + '): ' + e.message });
   }
+});
+
+// ── Bloqueios de agenda ───────────────────────────────────────
+// Fecha um dia (ou período) inteiro, ou só a partir/até certo horário, pra
+// um profissional ou pra todos. Vale pro painel e pro link público.
+app.get('/api/bloqueios', auth, async (req, res) => {
+  const hoje = dataAtualBrasil();
+  const { data, error } = await supabase.from('bloqueios_agenda')
+    .select('*').eq('salao_id', req.salao_id).gte('data_fim', hoje)
+    .order('data_inicio', { ascending: true });
+  if (error) return res.status(500).json({ error: 'Não foi possível carregar os bloqueios (a tabela bloqueios_agenda já foi criada no Supabase?)' });
+  res.json(data || []);
+});
+
+app.post('/api/bloqueios', auth, requirePermissao('config'), async (req, res) => {
+  const { data_inicio, data_fim, hora_inicio, hora_fim, profissional_id, motivo } = req.body;
+  const reData = /^\d{4}-\d{2}-\d{2}$/, reHora = /^\d{2}:\d{2}$/;
+  if (!reData.test(data_inicio || '')) return res.status(422).json({ error: 'Data inicial inválida' });
+  const fim = data_fim || data_inicio;
+  if (!reData.test(fim) || fim < data_inicio) return res.status(422).json({ error: 'Data final inválida' });
+  if ((hora_inicio && !hora_fim) || (!hora_inicio && hora_fim)) return res.status(422).json({ error: 'Preencha início E fim do horário, ou deixe os dois em branco (dia inteiro)' });
+  if (hora_inicio && (!reHora.test(hora_inicio) || !reHora.test(hora_fim) || hora_fim <= hora_inicio)) return res.status(422).json({ error: 'O fim do horário precisa ser depois do início' });
+  if (profissional_id) {
+    const { data: prof } = await supabase.from('profissionais').select('id').eq('id', profissional_id).eq('salao_id', req.salao_id).maybeSingle();
+    if (!prof) return res.status(404).json({ error: 'Profissional não encontrado' });
+  }
+  const { data, error } = await supabase.from('bloqueios_agenda').insert({
+    salao_id: req.salao_id, profissional_id: profissional_id || null,
+    data_inicio, data_fim: fim, hora_inicio: hora_inicio || null, hora_fim: hora_fim || null,
+    motivo: String(motivo || '').slice(0, 120) || null
+  }).select().single();
+  if (error) return res.status(500).json({ error: 'Erro ao salvar o bloqueio: ' + error.message });
+  res.status(201).json(data);
+});
+
+app.delete('/api/bloqueios/:id', auth, requirePermissao('config'), async (req, res) => {
+  const { error } = await supabase.from('bloqueios_agenda').delete().eq('id', req.params.id).eq('salao_id', req.salao_id);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json({ message: 'Bloqueio removido' });
 });
 
 app.put('/api/profissionais/:id', auth, requirePermissao('profissionais'), async (req, res) => {
@@ -2130,6 +2188,12 @@ async function criarAgendamentoUnico({
     if (janelaAlmocoAg && novoInicioMin < janelaAlmocoAg[1] && novoFimMin > janelaAlmocoAg[0]) {
       return { status: 'conflito', data_hora: data_hora_final, motivo: 'almoco' };
     }
+
+    // Bloqueio de agenda (folga, feriado, horário encerrado)
+    const janelasBloq = await janelasBloqueioDoDia(salaoId, profissionalId, dataParte);
+    if (janelasBloq.some(j => novoInicioMin < j[1] && novoFimMin > j[0])) {
+      return { status: 'conflito', data_hora: data_hora_final, motivo: 'bloqueio' };
+    }
   }
 
   const insertPayload = {
@@ -2524,7 +2588,9 @@ app.post('/api/agendamentos', auth, async (req, res) => {
         observacoes, origem, pacotePorServico
       });
       if (resultado.status === 'conflito') {
-        const msg = resultado.motivo === 'almoco'
+        const msg = resultado.motivo === 'bloqueio'
+          ? 'Esse horário está bloqueado na agenda (folga/horário encerrado). Remova o bloqueio em Configurações, se quiser atender.'
+          : resultado.motivo === 'almoco'
           ? 'Esse horário está dentro do intervalo de almoço do profissional. Escolha outro horário.'
           : 'Este profissional já tem um agendamento nesse horário. Escolha outro horário ou profissional.';
         return res.status(409).json({ error: msg });
@@ -5393,6 +5459,11 @@ app.get('/api/publico/horarios/:salaoId', async (req, res) => {
     const janelaAlmoco = janelaAlmocoMinutos(profDados);
     if (janelaAlmoco) ocupadosMin.push(janelaAlmoco);
 
+    // Bloqueios de agenda (folga/feriado/horário encerrado)
+    const janelasBloqueio = await janelasBloqueioDoDia(req.params.salaoId, profissional_id, data);
+    if (janelasBloqueio.some(j => j[0] <= 0 && j[1] >= 1440)) return res.json({ horarios: [], fechado: true });
+    janelasBloqueio.forEach(j => ocupadosMin.push(j));
+
     // Gera slots de horário dentro do funcionamento configurado, intervalos de 30min
     const slots = [];
     const dur = parseInt(duracao_min) || 60;
@@ -5497,6 +5568,10 @@ app.post('/api/publico/agendar/:salaoId', limitarTaxa(8, 15), async (req, res) =
 
     if (temConflito) {
       return res.status(409).json({ error: 'Este horário já foi reservado. Escolha outro.' });
+    }
+    const janelasBloqPub = await janelasBloqueioDoDia(salao_id, profissional_id, data);
+    if (janelasBloqPub.some(j => inicioMin < j[1] && fimMin > j[0])) {
+      return res.status(409).json({ error: 'Este horário não está disponível. Escolha outro.' });
     }
 
     // Busca comissão do profissional (fallback) — e nome/e-mail pra notificação
