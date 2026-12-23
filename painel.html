@@ -556,7 +556,7 @@ select.fc option{background:var(--bg2)}
           <button class="sb-logout" onclick="abrirAlterarSenha()" title="Alterar senha" style="margin-right:2px">🔑</button>
           <button class="sb-logout" onclick="doLogout()" title="Sair">⏻</button>
         </div>
-        <div style="text-align:center;font-size:.6rem;color:var(--t3);margin-top:8px;opacity:.6">v4.67.0-frontend</div>
+        <div style="text-align:center;font-size:.6rem;color:var(--t3);margin-top:8px;opacity:.6">v4.68.0-frontend</div>
       </div>
     </div>
 
@@ -650,6 +650,7 @@ select.fc option{background:var(--bg2)}
         <button class="btn btns btnsm" onclick="document.getElementById('ag-dt').value='';loadAgenda()" title="Voltar pra visão de vários dias">📅 Ver período</button>
         <button class="btn btns btnsm" id="ag-modo-btn" onclick="alternarModoAgenda()">📋 Ver como lista</button>
         <label style="display:flex;align-items:center;gap:5px;font-size:.74rem;color:var(--t2);cursor:pointer"><input type="checkbox" id="ag-mostrar-cancelados" onchange="alternarMostrarCancelados()"/> Mostrar cancelados</label>
+        <button class="btn btns btnsm" onclick="abrirBloqueios()" title="Fechar um dia ou horário na agenda (folga, feriado)">🚫 Bloquear agenda</button>
         <button class="btn btnp" style="margin-left:auto" onclick="abrirNovoAgendamento()">+ Novo Agendamento</button>
       </div>
 
@@ -6533,6 +6534,65 @@ function updatePro() {
   .finally(function(){ btn.disabled=false; btn.textContent='Salvar'; });
 }
 
+
+// ── Bloqueios de agenda ──
+function fmtDataBR(iso){ var p=String(iso).split('-'); return p[2]+'/'+p[1]+'/'+p[0]; }
+function abrirBloqueios() {
+  var sel = document.getElementById('bq-prof');
+  var src = document.getElementById('ag-prf');
+  var opts = '<option value="">Todos os profissionais</option>';
+  for (var i=0;i<src.options.length;i++) { if (src.options[i].value) opts += '<option value="'+esc(src.options[i].value)+'">'+esc(src.options[i].text)+'</option>'; }
+  sel.innerHTML = opts;
+  document.getElementById('bq-di').value = document.getElementById('ag-dt').value || '';
+  document.getElementById('bq-df').value = '';
+  document.getElementById('bq-motivo').value = '';
+  document.getElementById('bq-dia-todo').checked = true;
+  document.getElementById('bq-horas').style.display = 'none';
+  openM('m-bloqueios');
+  carregarBloqueios();
+}
+function carregarBloqueios() {
+  var box = document.getElementById('bq-lista');
+  apiFetch('/api/bloqueios').then(function(lista){
+    if (!lista || !lista.length) { box.textContent = 'Nenhum bloqueio ativo.'; return; }
+    var nomes = {};
+    var src = document.getElementById('ag-prf');
+    for (var i=0;i<src.options.length;i++) nomes[src.options[i].value] = src.options[i].text;
+    box.innerHTML = lista.map(function(b){
+      var datas = b.data_inicio === b.data_fim ? fmtDataBR(b.data_inicio) : fmtDataBR(b.data_inicio)+' a '+fmtDataBR(b.data_fim);
+      var hora = (b.hora_inicio && b.hora_fim) ? (' · '+String(b.hora_inicio).slice(0,5)+' às '+String(b.hora_fim).slice(0,5)) : ' · dia inteiro';
+      var quem = b.profissional_id ? (nomes[b.profissional_id] || 'Profissional') : 'Todos';
+      return '<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--bd,#2a2a3a)">' +
+        '<div style="flex:1"><b>'+esc(datas)+'</b>'+esc(hora)+' · '+esc(quem)+(b.motivo?' · <i>'+esc(b.motivo)+'</i>':'')+'</div>' +
+        '<button class="btn btns btnsm" onclick="removerBloqueio(\''+esc(b.id)+'\')">Remover</button></div>';
+    }).join('');
+  }).catch(function(e){ box.textContent = 'Erro ao carregar: '+(e.message||''); });
+}
+function salvarBloqueio() {
+  var di = document.getElementById('bq-di').value;
+  if (!di) { toast('Escolha a data inicial','er'); return; }
+  var diaTodo = document.getElementById('bq-dia-todo').checked;
+  var hi = diaTodo ? null : document.getElementById('bq-hi').value;
+  var hf = diaTodo ? null : document.getElementById('bq-hf').value;
+  if (!diaTodo && (!hi || !hf)) { toast('Preencha o horário de início e fim','er'); return; }
+  var btn = document.getElementById('bq-salvar'); btn.disabled = true;
+  apiFetch('/api/bloqueios', {method:'POST', body:{
+    profissional_id: document.getElementById('bq-prof').value || null,
+    data_inicio: di, data_fim: document.getElementById('bq-df').value || di,
+    hora_inicio: hi, hora_fim: hf, motivo: document.getElementById('bq-motivo').value.trim() || null
+  }}).then(function(){
+    toast('Agenda bloqueada ✅','ok'); carregarBloqueios();
+    document.getElementById('bq-di').value=''; document.getElementById('bq-df').value=''; document.getElementById('bq-motivo').value='';
+  }).catch(function(e){ toast('Erro: '+(e.message||'tente novamente'),'er'); })
+  .finally(function(){ btn.disabled = false; });
+}
+function removerBloqueio(id) {
+  if (!confirm('Remover esse bloqueio? Os horários voltam a ficar disponíveis.')) return;
+  apiFetch('/api/bloqueios/'+id, {method:'DELETE'})
+    .then(function(){ toast('Bloqueio removido','ok'); carregarBloqueios(); })
+    .catch(function(e){ toast('Erro: '+(e.message||'tente novamente'),'er'); });
+}
+
 var NOMES_DIAS_SEMANA = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
 
 // Monta as 7 linhas (uma por dia da semana) com um checkbox + campo de
@@ -8566,6 +8626,30 @@ function dispensarBannerPWA() {
       </div>
     </div>
     <div class="mf"><button class="btn btns" onclick="closeM('m-edit-pro')">Cancelar</button><button class="btn btnp" onclick="updatePro()">Salvar</button></div>
+  </div>
+</div>
+
+<!-- Modal Bloqueios de agenda -->
+<div class="mov" id="m-bloqueios">
+  <div class="mbox md">
+    <div class="mh"><span class="mt">🚫 Bloquear agenda</span><button class="mx" onclick="closeM('m-bloqueios')">✕</button></div>
+    <div class="mb">
+      <div style="font-size:.74rem;color:var(--t3);margin-bottom:10px">Ninguém consegue agendar nos dias/horários bloqueados — nem pelo painel, nem pelo link de agendamento. Agendamentos que já existem não são alterados.</div>
+      <div class="fg"><label class="fl">Profissional</label><select class="fc" id="bq-prof"></select></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="fg"><label class="fl">Data inicial</label><input type="date" class="fc" id="bq-di"/></div>
+        <div class="fg"><label class="fl">Data final (opcional)</label><input type="date" class="fc" id="bq-df"/></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:.8rem;cursor:pointer;margin:4px 0 8px"><input type="checkbox" id="bq-dia-todo" checked onchange="document.getElementById('bq-horas').style.display=this.checked?'none':'grid'"/> Dia inteiro</label>
+      <div id="bq-horas" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="fg"><label class="fl">Bloquear a partir de</label><input type="time" class="fc" id="bq-hi"/></div>
+        <div class="fg"><label class="fl">até</label><input type="time" class="fc" id="bq-hf" value="23:59"/></div>
+      </div>
+      <div class="fg"><label class="fl">Motivo (opcional)</label><input type="text" class="fc" id="bq-motivo" maxlength="120" placeholder="Ex.: Natal, folga, compromisso"/></div>
+      <button class="btn btnp" id="bq-salvar" onclick="salvarBloqueio()" style="width:100%">Bloquear</button>
+      <div style="font-weight:700;font-size:.82rem;margin:16px 0 6px">Bloqueios ativos</div>
+      <div id="bq-lista" style="font-size:.78rem;color:var(--t2)">Carregando…</div>
+    </div>
   </div>
 </div>
 
